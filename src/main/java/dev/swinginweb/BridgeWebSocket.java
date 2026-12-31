@@ -34,6 +34,10 @@ final class BridgeWebSocket extends WebSocketServer {
     BridgeWebSocket(InetSocketAddress address, Main.Options opts) {
         super(address);
         this.opts = opts;
+        // Without SO_REUSEADDR, client connections the bridge closed first
+        // (e.g. after a connection-lost timeout) sit in TIME_WAIT on this
+        // local port for ~60s and make an immediate restart fail to bind.
+        setReuseAddr(true);
         setConnectionLostTimeout(30);
     }
 
