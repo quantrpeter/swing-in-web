@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwingInWeb — Java Swing in your browser</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>☕</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">☕ SwingInWeb</div>
+    <div class="divider"></div>
+    <div class="appname" id="appName">Java Swing application</div>
+    <div class="spacer"></div>
+    <div class="stats"><span id="fps">–</span> fps&ensp;·&ensp;<span id="res">–</span></div>
+    <button id="fsBtn" class="iconbtn" title="Toggle fullscreen">⛶</button>
+    <div class="status"><span id="dot" class="dot red"></span><span id="statusText">connecting…</span></div>
+  </header>
+
+  <main id="stage">
+    <div id="screenWrap">
+      <canvas id="screen" width="1440" height="900"></canvas>
+      <div id="cursor" class="cursor" hidden></div>
+      <div id="overlay" class="overlay">
+        <div class="pulse"></div>
+        <div id="overlayText">Waiting for the first frame…</div>
+      </div>
+    </div>
+  </main>
+
+  <footer id="hintbar">
+    Mouse &amp; keyboard are streamed to the JVM — draw on the canvas, open menus,
+    press <kbd>Ctrl</kbd>+<kbd>N</kbd> (New), <kbd>Ctrl</kbd>+<kbd>Z</kbd> (Undo),
+    try right-click and the scroll wheel.
+  </footer>
+
+  <script>window.SWINGINWEB_WS_PORT = {{WS_PORT}};</script>
+  <script src="/client.js"></script>
+</body>
+</html>
