@@ -11,7 +11,7 @@
   <header id="topbar">
     <div class="brand">☕ SwingInWeb</div>
     <div class="divider"></div>
-    <div class="appname" id="appName">Java Swing application</div>
+    <div class="appname" id="appName">{{APP_NAME}}</div>
     <div class="spacer"></div>
     <div class="stats"><span id="fps">–</span> fps&ensp;·&ensp;<span id="res">–</span></div>
     <button id="fsBtn" class="iconbtn" title="Toggle fullscreen">⛶</button>
@@ -30,9 +30,8 @@
   </main>
 
   <footer id="hintbar">
-    Mouse &amp; keyboard are streamed to the JVM — draw on the canvas, open menus,
-    press <kbd>Ctrl</kbd>+<kbd>N</kbd> (New), <kbd>Ctrl</kbd>+<kbd>Z</kbd> (Undo),
-    try right-click and the scroll wheel.
+    Mouse and keyboard are streamed to the JVM. Click the canvas, open menus,
+    type, and use right-click or the scroll wheel as you would in the desktop app.
   </footer>
 
   <script>window.SWINGINWEB_WS_PORT = {{WS_PORT}};</script>

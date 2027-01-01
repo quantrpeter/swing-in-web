@@ -18,9 +18,11 @@ final class StaticServer {
 
     private final HttpServer server;
     private final int wsPort;
+    private final String appName;
 
-    StaticServer(String host, int port, int wsPort) throws IOException {
+    StaticServer(String host, int port, int wsPort, String appName) throws IOException {
         this.wsPort = wsPort;
+        this.appName = appName == null || appName.isBlank() ? "Java Swing application" : appName;
         this.server = HttpServer.create(new InetSocketAddress(host, port), 0);
         this.server.createContext("/", this::handle);
         this.server.setExecutor(Executors.newCachedThreadPool(r -> {
@@ -72,6 +74,7 @@ final class StaticServer {
             if (path.equals("/index.html")) {
                 String html = new String(data, StandardCharsets.UTF_8);
                 html = html.replace("{{WS_PORT}}", String.valueOf(wsPort));
+                html = html.replace("{{APP_NAME}}", escapeHtml(appName));
                 data = html.getBytes(StandardCharsets.UTF_8);
             }
             respond(ex, 200, contentType(path), data);
@@ -124,5 +127,10 @@ final class StaticServer {
             return "image/x-icon";
         }
         return "application/octet-stream";
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
     }
 }

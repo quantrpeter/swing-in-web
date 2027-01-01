@@ -1,6 +1,5 @@
 package dev.swinginweb;
 
-import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +20,10 @@ public final class Main {
         // Deterministic rendering regardless of _JAVA_OPTIONS in the environment.
         System.setProperty("sun.java2d.uiScale", "1.0");
 
+        // Put the user's JAR on the classpath and honor --working-dir
+        // (either step may re-exec this JVM).
+        AppLauncher.prepare(opts, args);
+
         // Own an Xvfb process we may have inherited from a parent re-exec.
         adoptInheritedXvfb();
 
@@ -29,7 +32,7 @@ public final class Main {
 
         // Launch the Swing application (its main runs on a dedicated thread;
         // the Swing EDT keeps the JVM alive).
-        launchApp(opts);
+        AppLauncher.launch(opts);
 
         if (InputController.DEBUG) {
             InputController.installDebugTap();
@@ -39,7 +42,7 @@ public final class Main {
         StaticServer http;
         BridgeWebSocket bridge;
         try {
-            http = new StaticServer(opts.host, opts.httpPort, opts.wsPort);
+            http = new StaticServer(opts.host, opts.httpPort, opts.wsPort, opts.displayName());
             bridge = new BridgeWebSocket(new InetSocketAddress(opts.host, opts.wsPort), opts);
         } catch (java.net.SocketException e) {
             System.err.println("[swinginweb] Cannot bind " + opts.host + ":" + opts.httpPort + "/"
@@ -76,8 +79,9 @@ public final class Main {
         System.out.println();
         System.out.println("  SwingInWeb — Java Swing, in your browser");
         System.out.println("  ───────────────────────────────────────────");
-        System.out.println("  app        : " + opts.mainClass
+        System.out.println("  app        : " + opts.displayName()
                 + (opts.appArgs.length > 0 ? " " + String.join(" ", opts.appArgs) : ""));
+        System.out.println("  working dir: " + System.getProperty("user.dir"));
         System.out.println("  open in browser : http://" + displayHost(opts.host) + ":" + opts.httpPort);
         System.out.println("  websocket  : ws://" + displayHost(opts.host) + ":" + opts.wsPort);
         System.out.println("  display    : " + displayOf(opts) + " (" + opts.width + "x" + opts.height + ")");
@@ -85,20 +89,6 @@ public final class Main {
         System.out.println();
         System.out.println("  Press Ctrl+C to stop.");
         System.out.println();
-    }
-
-    private static void launchApp(Options opts) {
-        Thread t = new Thread(() -> {
-            try {
-                Class<?> mainClass = Class.forName(opts.mainClass);
-                Method main = mainClass.getMethod("main", String[].class);
-                main.invoke(null, (Object) opts.appArgs);
-            } catch (Throwable e) {
-                System.err.println("[swinginweb] Failed to launch app class: " + opts.mainClass);
-                e.printStackTrace();
-            }
-        }, "app-main");
-        t.start();
     }
 
     /** If a previous process started Xvfb for us, kill it when we exit. */
@@ -122,13 +112,23 @@ public final class Main {
 
     private static String displayOf(Options opts) {
         String display = System.getenv("DISPLAY");
-        return (display != null && !display.isBlank()) ? display : opts.display;
+        if (display != null && !display.isBlank()) {
+            return display;
+        }
+        if (XvfbManager.usesNativeDesktop()) {
+            return "native desktop";
+        }
+        return opts.display;
     }
 
     /** Parsed command line options. */
     static final class Options {
         String mainClass = "dev.swinginweb.demo.SwingPaint";
+        boolean mainClassExplicit = false;
         String[] appArgs = new String[0];
+        final List<String> jars = new ArrayList<>();
+        final List<String> classpath = new ArrayList<>();
+        String workingDir = null;
         String host = "127.0.0.1";
         int httpPort = 8080;
         int wsPort = 8081;
@@ -139,42 +139,103 @@ public final class Main {
         String display = ":99";
         final List<String> rawArgs = new ArrayList<>();
 
+        String displayName() {
+            if (!jars.isEmpty()) {
+                String jar = jars.get(0);
+                int slash = Math.max(jar.lastIndexOf('/'), jar.lastIndexOf('\\'));
+                String file = slash >= 0 ? jar.substring(slash + 1) : jar;
+                return file + " (" + mainClass + ")";
+            }
+            return mainClass;
+        }
+
         static Options parse(String[] args) {
             Options o = new Options();
             List<String> positional = new ArrayList<>();
+            boolean endOpts = false;
             for (int i = 0; i < args.length; i++) {
                 String a = args[i];
                 o.rawArgs.add(a);
-                switch (a) {
-                    case "--help", "-h" -> {
-                        printHelp();
-                        System.exit(0);
-                    }
-                    case "--http-port" -> o.httpPort = Integer.parseInt(args[++i]);
-                    case "--ws-port" -> o.wsPort = Integer.parseInt(args[++i]);
-                    case "--host" -> o.host = args[++i];
-                    case "--fps" -> o.fps = clamp(Integer.parseInt(args[++i]), 1, 60);
-                    case "--quality" -> o.quality = clamp(Integer.parseInt(args[++i]), 10, 100);
-                    case "--screen" -> {
-                        String[] wh = args[++i].toLowerCase().split("x");
-                        o.width = Integer.parseInt(wh[0]);
-                        o.height = Integer.parseInt(wh[1]);
-                    }
-                    case "--display" -> o.display = args[++i];
-                    default -> {
-                        if (a.startsWith("--")) {
-                            System.err.println("[swinginweb] Unknown option: " + a);
-                            System.exit(2);
+                if (!endOpts && "--".equals(a)) {
+                    endOpts = true;
+                    continue;
+                }
+                if (!endOpts) {
+                    switch (a) {
+                        case "--help", "-h" -> {
+                            printHelp();
+                            System.exit(0);
                         }
-                        positional.add(a);
+                        case "--http-port" -> o.httpPort = Integer.parseInt(requireArg(args, ++i, a));
+                        case "--ws-port" -> o.wsPort = Integer.parseInt(requireArg(args, ++i, a));
+                        case "--host" -> o.host = requireArg(args, ++i, a);
+                        case "--fps" -> o.fps = clamp(Integer.parseInt(requireArg(args, ++i, a)), 1, 60);
+                        case "--quality" -> o.quality = clamp(Integer.parseInt(requireArg(args, ++i, a)), 10, 100);
+                        case "--screen" -> {
+                            String[] wh = requireArg(args, ++i, a).toLowerCase().split("x");
+                            o.width = Integer.parseInt(wh[0]);
+                            o.height = Integer.parseInt(wh[1]);
+                        }
+                        case "--display" -> o.display = requireArg(args, ++i, a);
+                        case "--jar" -> o.jars.add(requireArg(args, ++i, a));
+                        case "--main" -> {
+                            o.mainClass = requireArg(args, ++i, a);
+                            o.mainClassExplicit = true;
+                        }
+                        case "--classpath", "--cp" -> o.classpath.add(requireArg(args, ++i, a));
+                        case "--working-dir", "--cwd" -> o.workingDir = requireArg(args, ++i, a);
+                        default -> {
+                            if (a.startsWith("--")) {
+                                System.err.println("[swinginweb] Unknown option: " + a);
+                                System.err.println("[swinginweb] Pass app arguments after -- , for example:");
+                                System.err.println("  ./run.sh app.jar -- --vcd file.vcd");
+                                System.exit(2);
+                            }
+                            positional.add(a);
+                            continue;
+                        }
                     }
+                    continue;
+                }
+                positional.add(a);
+            }
+
+            List<String> appArgs = new ArrayList<>();
+            for (String p : positional) {
+                if (o.jars.isEmpty() && AppLauncher.looksLikeJar(p)) {
+                    o.jars.add(p);
+                } else if (!o.mainClassExplicit && appArgs.isEmpty() && isMainClassToken(o, p)) {
+                    o.mainClass = p;
+                    o.mainClassExplicit = true;
+                } else {
+                    appArgs.add(p);
                 }
             }
-            if (!positional.isEmpty()) {
-                o.mainClass = positional.get(0);
-                o.appArgs = positional.subList(1, positional.size()).toArray(new String[0]);
-            }
+            o.appArgs = appArgs.toArray(new String[0]);
             return o;
+        }
+
+        /**
+         * Without a JAR, the first positional is the main class. After a JAR,
+         * only a qualified class name (containing a dot) is treated as main,
+         * so {@code app.jar -f data.vcd} still forwards {@code -f} to the app.
+         */
+        private static boolean isMainClassToken(Options o, String p) {
+            if (!AppLauncher.looksLikeClassName(p)) {
+                return false;
+            }
+            if (!o.jars.isEmpty()) {
+                return p.contains(".");
+            }
+            return "dev.swinginweb.demo.SwingPaint".equals(o.mainClass);
+        }
+
+        private static String requireArg(String[] args, int i, String option) {
+            if (i >= args.length) {
+                System.err.println("[swinginweb] Missing value for " + option);
+                System.exit(2);
+            }
+            return args[i];
         }
 
         private static int clamp(int v, int lo, int hi) {
@@ -185,9 +246,19 @@ public final class Main {
             System.out.println("""
                     SwingInWeb — run Java Swing applications in the browser
 
-                    Usage: java -jar swinginweb.jar [options] [main-class] [app-args...]
+                    Usage:
+                      java -jar swinginweb.jar [options]
+                      java -jar swinginweb.jar [options] --jar app.jar [main-class] [-- app-args...]
+                      java -jar swinginweb.jar [options] app.jar [main-class] [-- app-args...]
+                      java -jar swinginweb.jar [options] [main-class] [app-args...]
 
                     Options:
+                      --jar PATH      Swing application JAR to launch
+                      --main CLASS    Main class (defaults to the JAR Main-Class)
+                      --classpath P   Extra classpath entries (repeatable; PATH-separated)
+                      --cp P          Alias for --classpath
+                      --working-dir D Directory to run the Swing app from
+                      --cwd D         Alias for --working-dir
                       --http-port N   HTTP port for the web client (default 8080)
                       --ws-port N     WebSocket port for the stream (default 8081)
                       --host ADDR     Bind address (default 127.0.0.1; use 0.0.0.0 for LAN)
@@ -196,10 +267,16 @@ public final class Main {
                       --screen WxH    Virtual display size (default 1440x900)
                       --display D     X display to use (default :99, auto-started via Xvfb)
 
-                    Without a main-class, the bundled SwingPaint demo app is started.
+                    Without a JAR or main class, the bundled SwingPaint demo app is started.
+                    If the JAR manifest has no Main-Class, pass the main class after the JAR.
+                    App flags that start with -- must follow a -- separator.
+
                     Examples:
                       java -jar swinginweb.jar
                       java -jar swinginweb.jar --http-port 9000 com.example.MySwingApp
+                      java -jar swinginweb.jar --jar path/to/app.jar
+                      java -jar swinginweb.jar path/to/app.jar com.example.MySwingApp -- -f data.vcd
+                      java -jar swinginweb.jar --working-dir path/to/app --jar path/to/app/app.jar
                     """);
         }
     }

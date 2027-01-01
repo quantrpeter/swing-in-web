@@ -32,13 +32,15 @@ like WebSwing, VNC, or xpra do for desktops.
 ## Quick start
 
 ```bash
-# 1. one-time: install the virtual X server
+# Linux: one-time install of the virtual X server
 sudo apt install xvfb
 
-# 2. build + run (the script builds automatically if needed)
+# macOS: no Xvfb needed — SwingInWeb uses the native desktop
+
+# build + run (the script builds automatically if needed)
 ./run.sh
 
-# 3. open
+# open
 #    http://localhost:8080
 ```
 
@@ -47,14 +49,51 @@ colors, open menus, type in the text field — everything round-trips through th
 
 ## Running your own Swing app
 
-Put your app (and its dependencies) on the classpath and name the main class:
+Point SwingInWeb at your JAR. If the JAR manifest declares `Main-Class`, that is
+enough:
 
 ```bash
-java -cp target/swinginweb.jar:path/to/your-app.jar:path/to/deps/* \
-     dev.swinginweb.Main com.example.MySwingApp
+./run.sh path/to/your-app.jar
+java -jar target/swinginweb.jar --jar path/to/your-app.jar
 ```
 
-`./run.sh` also accepts the main class and forwards it:
+If the manifest has no `Main-Class`, name it after the JAR:
+
+```bash
+./run.sh path/to/your-app.jar com.example.MySwingApp
+java -jar target/swinginweb.jar path/to/your-app.jar com.example.MySwingApp
+```
+
+App arguments that start with `-` can be passed as-is. Arguments that start with
+`--` must follow a `--` separator so they are not parsed as SwingInWeb options:
+
+```bash
+./run.sh path/to/your-app.jar -- -f data.vcd --vcd data.vcd
+
+OR
+
+HTTP_PORT=18080 WS_PORT=18081 \
+  ./run.sh --working-dir /Users/peter/workspace/verilator-examples/4.ori \
+  /Users/peter/workspace/quantr-vcd-component/target/quantr-vcd-component-1.0.jar \
+  -- -f inst_fetch.vcd
+```
+
+If the app expects to start in a particular directory, set it with `--working-dir`
+(`--cwd` is an alias). Relative JAR paths are resolved from the directory you
+launched SwingInWeb in; the app itself then runs with that working directory:
+
+```bash
+./run.sh --working-dir path/to/your-app path/to/your-app/your-app.jar
+WORKING_DIR=path/to/your-app ./run.sh path/to/your-app/your-app.jar
+```
+
+Extra libraries that are not packed into the JAR go on `--classpath` / `--cp`:
+
+```bash
+./run.sh --jar path/to/your-app.jar --cp 'path/to/deps/*' com.example.MySwingApp
+```
+
+A main class already on the classpath still works:
 
 ```bash
 ./run.sh com.example.MySwingApp --some-app-arg
@@ -75,19 +114,28 @@ choosers and tooltips are streamed.
 | `--quality N` | `80` | JPEG quality (10–100) |
 | `--screen WxH` | `1440x900` | Virtual display size |
 | `--display D` | `:99` | X display; auto-started via Xvfb when headless |
+| `--jar PATH` | | Swing application JAR to launch |
+| `--main CLASS` | | Main class (defaults to the JAR `Main-Class`) |
+| `--classpath P` | | Extra classpath entries (`--cp` is an alias) |
+| `--working-dir D` | | Directory to run the Swing app from (`--cwd` is an alias) |
 
-Environment: `HTTP_PORT`, `WS_PORT`, `DISPLAY_NUM`, `SCREEN` for `run.sh`.
+Environment: `HTTP_PORT`, `WS_PORT`, `DISPLAY_NUM`, `SCREEN`, `WORKING_DIR` for `run.sh`.
 
-If no `DISPLAY` is set and Xvfb is installed, the server starts Xvfb and re-execs itself
-automatically — `java -jar target/swinginweb.jar` works on a headless box as-is.
+On Linux, if no `DISPLAY` is set and Xvfb is installed, the server starts Xvfb and
+re-execs itself automatically — `java -jar target/swinginweb.jar` works on a headless
+box as-is. On macOS and Windows the native desktop is used, so the Swing window is
+also visible on screen while it is streamed to the browser.
 
 ## How it works
 
 1. **Launch** — your app's `main` runs on its own thread inside the server JVM; the Swing
    EDT renders the UI onto the virtual display.
-2. **Capture** — `FramePump` uses an AWT `Robot` to grab the union of all showing window
-   bounds up to `--fps` times per second. A pixel diff decides whether the frame changed;
-   unchanged UIs cost ~0 bandwidth (only a blinking caret or animation triggers frames).
+2. **Capture** — `FramePump` grabs the union of all showing window bounds up to `--fps`
+   times per second. On a virtual X display this is an AWT `Robot` screen capture; on a
+   native desktop (macOS/Windows) the Swing windows are painted into an offscreen image
+   so other desktop windows never leak into the stream. A pixel diff decides whether the
+   frame changed; unchanged UIs cost ~0 bandwidth (only a blinking caret or animation
+   triggers frames).
 3. **Stream** — changed frames are JPEG-encoded and broadcast to every connected browser
    over the WebSocket. A small JSON `meta` message tells clients the frame geometry and
    its origin on the virtual screen (the capture is cropped to the app window).
@@ -155,6 +203,7 @@ pom.xml                              Maven build (fat jar via shade plugin)
 run.sh                               Launcher: build + Xvfb + run
 src/main/java/dev/swinginweb/
   Main.java                          Entry point, options, app launch
+  AppLauncher.java                   User JAR / classpath loading (+ re-exec)
   XvfbManager.java                   Virtual display management (+ re-exec)
   StaticServer.java                  Web client delivery (JDK HttpServer)
   BridgeWebSocket.java               WebSocket bridge (frames out, input in)

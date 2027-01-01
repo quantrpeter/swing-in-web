@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Ensures an X display exists for the Swing app.
@@ -20,6 +21,11 @@ final class XvfbManager {
     private XvfbManager() {
     }
 
+    static boolean usesNativeDesktop() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        return os.contains("mac") || os.contains("darwin") || os.contains("win");
+    }
+
     static void ensureDisplay(Main.Options opts, String[] rawArgs) {
         String display = System.getenv("DISPLAY");
         if (display != null && !display.isBlank()) {
@@ -27,8 +33,18 @@ final class XvfbManager {
                 System.out.println("[swinginweb] Using X display " + display);
                 return;
             }
-            throw new IllegalStateException("DISPLAY=" + display
-                    + " is set but no X server is reachable (missing socket " + socketPath(display) + ")");
+            if (usesNativeDesktop()) {
+                System.out.println("[swinginweb] DISPLAY=" + display
+                        + " is set but unreachable; using the native desktop instead");
+            } else {
+                throw new IllegalStateException("DISPLAY=" + display
+                        + " is set but no X server is reachable (missing socket " + socketPath(display) + ")");
+            }
+        }
+
+        if (usesNativeDesktop()) {
+            System.out.println("[swinginweb] Using native desktop display");
+            return;
         }
 
         if (System.getenv("SWINGINWEB_REEXECED") != null) {
@@ -88,19 +104,28 @@ final class XvfbManager {
         cmd.add(java);
         // Preserve the full original classpath (works for -jar, -cp and IDE launches).
         cmd.add("-cp");
-        cmd.add(System.getProperty("java.class.path"));
+        cmd.add(AppLauncher.absoluteClassPath());
         cmd.add(Main.class.getName());
         cmd.addAll(Arrays.asList(rawArgs));
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(new File(System.getProperty("user.dir", ".")));
         pb.environment().put("DISPLAY", display);
         pb.environment().put("SWINGINWEB_REEXECED", "1");
+        if (System.getenv("SWINGINWEB_CWD_READY") != null) {
+            pb.environment().put("SWINGINWEB_CWD_READY", "1");
+        }
+        if (System.getenv("SWINGINWEB_CP_READY") != null) {
+            pb.environment().put("SWINGINWEB_CP_READY", "1");
+        }
         if (xvfbPid != null) {
             pb.environment().put("SWINGINWEB_XVFB_PID", xvfbPid);
         }
         pb.inheritIO();
-        pb.start();
         System.out.println("[swinginweb] Re-executed with DISPLAY=" + display);
+        Process child = pb.start();
+        int code = child.waitFor();
+        System.exit(code);
     }
 
     private static int pickDisplayNumber() {
