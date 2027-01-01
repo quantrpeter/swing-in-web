@@ -1,5 +1,7 @@
 # SwingInWeb
 
+![SwingInWeb — run Java Swing in the browser](docs/banner.png)
+
 **Run Java Swing applications in the browser** — a compact, open implementation of the
 "WebSwing" concept.
 
